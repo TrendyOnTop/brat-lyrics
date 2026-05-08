@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
-import { Download, RotateCcw, Type } from 'lucide-react'
+import { Download, RotateCcw, Type, AlignLeft, AlignCenter, AlignRight } from 'lucide-react'
 import './App.css'
 
 const PRESETS = [
@@ -13,7 +13,75 @@ const PRESETS = [
   { name: 'orange', bg: '#FF6600', text: '#FFFFFF' },
 ]
 
+type TextAlign = 'left' | 'center' | 'right'
+type TextEffect = 'none' | 'stripes' | 'gradient' | 'wave' | 'fractal'
+
+const EFFECTS: { name: string; value: TextEffect }[] = [
+  { name: 'None', value: 'none' },
+  { name: 'Stripes', value: 'stripes' },
+  { name: 'Gradient', value: 'gradient' },
+  { name: 'Wave Warp', value: 'wave' },
+  { name: 'Fractal Warp', value: 'fractal' },
+]
+
 const CANVAS_SIZE = 1000
+
+function hexToRgb(hex: string): [number, number, number] {
+  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex)
+  return result
+    ? [parseInt(result[1], 16), parseInt(result[2], 16), parseInt(result[3], 16)]
+    : [0, 0, 0]
+}
+
+function applyWaveWarp(
+  src: ImageData,
+  dst: ImageData,
+  amplitude: number,
+  frequency: number
+) {
+  const { width, height } = src
+  for (let y = 0; y < height; y++) {
+    const shift = Math.sin((y / height) * frequency * Math.PI * 2) * amplitude
+    for (let x = 0; x < width; x++) {
+      const srcX = Math.round(x - shift)
+      const srcY = y
+      if (srcX >= 0 && srcX < width && srcY >= 0 && srcY < height) {
+        const dstIdx = (y * width + x) * 4
+        const srcIdx = (srcY * width + srcX) * 4
+        dst.data[dstIdx] = src.data[srcIdx]
+        dst.data[dstIdx + 1] = src.data[srcIdx + 1]
+        dst.data[dstIdx + 2] = src.data[srcIdx + 2]
+        dst.data[dstIdx + 3] = src.data[srcIdx + 3]
+      }
+    }
+  }
+}
+
+function applyFractalWarp(
+  src: ImageData,
+  dst: ImageData,
+  intensity: number
+) {
+  const { width, height } = src
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const nx = x / width - 0.5
+      const ny = y / height - 0.5
+      const dx = Math.sin(ny * 12 + nx * 8) * intensity
+      const dy = Math.cos(nx * 12 + ny * 8) * intensity
+      const srcX = Math.round(x + dx)
+      const srcY = Math.round(y + dy)
+      if (srcX >= 0 && srcX < width && srcY >= 0 && srcY < height) {
+        const dstIdx = (y * width + x) * 4
+        const srcIdx = (srcY * width + srcX) * 4
+        dst.data[dstIdx] = src.data[srcIdx]
+        dst.data[dstIdx + 1] = src.data[srcIdx + 1]
+        dst.data[dstIdx + 2] = src.data[srcIdx + 2]
+        dst.data[dstIdx + 3] = src.data[srcIdx + 3]
+      }
+    }
+  }
+}
 
 function App() {
   const [text, setText] = useState('brat')
@@ -22,7 +90,15 @@ function App() {
   const [blur, setBlur] = useState(3)
   const [fontSize, setFontSize] = useState(160)
   const [activePreset, setActivePreset] = useState(0)
+  const [textAlign, setTextAlign] = useState<TextAlign>('center')
+  const [effect, setEffect] = useState<TextEffect>('none')
   const canvasRef = useRef<HTMLCanvasElement>(null)
+
+  const getAlignX = useCallback((align: TextAlign) => {
+    if (align === 'left') return CANVAS_SIZE * 0.08
+    if (align === 'right') return CANVAS_SIZE * 0.92
+    return CANVAS_SIZE / 2
+  }, [])
 
   const drawCanvas = useCallback(() => {
     const canvas = canvasRef.current
@@ -37,19 +113,19 @@ function App() {
     ctx.fillStyle = bgColor
     ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE)
 
+    const alignX = getAlignX(textAlign)
     ctx.filter = `blur(${blur}px)`
-    ctx.fillStyle = textColor
     ctx.font = `900 ${fontSize}px Arial Narrow, Arial, sans-serif`
-    ctx.textAlign = 'center'
+    ctx.textAlign = textAlign
     ctx.textBaseline = 'middle'
 
     const words = text.split(/\s+/)
     const lineHeight = fontSize * 1.15
+    const lines: string[] = []
 
     if (words.length === 1) {
-      ctx.fillText(text.toLowerCase(), CANVAS_SIZE / 2, CANVAS_SIZE / 2)
+      lines.push(text)
     } else {
-      const lines: string[] = []
       let currentLine = ''
       for (const word of words) {
         const testLine = currentLine ? `${currentLine} ${word}` : word
@@ -62,17 +138,72 @@ function App() {
         }
       }
       if (currentLine) lines.push(currentLine)
-
-      const totalHeight = lines.length * lineHeight
-      const startY = (CANVAS_SIZE - totalHeight) / 2 + lineHeight / 2
-
-      lines.forEach((line, i) => {
-        ctx.fillText(line.toLowerCase(), CANVAS_SIZE / 2, startY + i * lineHeight)
-      })
     }
 
+    const totalHeight = lines.length * lineHeight
+    const startY = (CANVAS_SIZE - totalHeight) / 2 + lineHeight / 2
+
+    if (effect === 'gradient') {
+      const [r1, g1, b1] = hexToRgb(textColor)
+      const grad = ctx.createLinearGradient(0, startY - lineHeight, 0, startY + totalHeight)
+      grad.addColorStop(0, `rgba(${r1},${g1},${b1},1)`)
+      grad.addColorStop(0.5, `rgba(${Math.min(r1 + 80, 255)},${Math.min(g1 + 80, 255)},${Math.min(b1 + 80, 255)},1)`)
+      grad.addColorStop(1, `rgba(${r1},${g1},${b1},1)`)
+      ctx.fillStyle = grad
+    } else if (effect === 'stripes') {
+      const pattern = document.createElement('canvas')
+      pattern.width = 20
+      pattern.height = 20
+      const pctx = pattern.getContext('2d')!
+      const [r, g, b] = hexToRgb(textColor)
+      pctx.fillStyle = `rgb(${r},${g},${b})`
+      pctx.fillRect(0, 0, 20, 20)
+      pctx.strokeStyle = `rgba(${Math.min(r + 100, 255)},${Math.min(g + 100, 255)},${Math.min(b + 100, 255)},0.6)`
+      pctx.lineWidth = 6
+      pctx.beginPath()
+      pctx.moveTo(0, 20)
+      pctx.lineTo(20, 0)
+      pctx.stroke()
+      pctx.beginPath()
+      pctx.moveTo(-5, 5)
+      pctx.lineTo(5, -5)
+      pctx.stroke()
+      pctx.beginPath()
+      pctx.moveTo(15, 25)
+      pctx.lineTo(25, 15)
+      pctx.stroke()
+      const canvasPattern = ctx.createPattern(pattern, 'repeat')
+      if (canvasPattern) ctx.fillStyle = canvasPattern
+    } else {
+      ctx.fillStyle = textColor
+    }
+
+    lines.forEach((line, i) => {
+      ctx.fillText(line.toLowerCase(), alignX, startY + i * lineHeight)
+    })
+
     ctx.filter = 'none'
-  }, [text, bgColor, textColor, blur, fontSize])
+
+    if (effect === 'wave' || effect === 'fractal') {
+      const imageData = ctx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE)
+      const outputData = ctx.createImageData(CANVAS_SIZE, CANVAS_SIZE)
+
+      ctx.fillStyle = bgColor
+      ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE)
+      const bgData = ctx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE)
+      for (let i = 0; i < outputData.data.length; i++) {
+        outputData.data[i] = bgData.data[i]
+      }
+
+      if (effect === 'wave') {
+        applyWaveWarp(imageData, outputData, 30, 4)
+      } else {
+        applyFractalWarp(imageData, outputData, 25)
+      }
+
+      ctx.putImageData(outputData, 0, 0)
+    }
+  }, [text, bgColor, textColor, blur, fontSize, textAlign, effect, getAlignX])
 
   useEffect(() => {
     drawCanvas()
@@ -95,6 +226,8 @@ function App() {
     setBlur(3)
     setFontSize(160)
     setActivePreset(0)
+    setTextAlign('center')
+    setEffect('none')
   }
 
   const handlePreset = (index: number) => {
@@ -167,6 +300,55 @@ function App() {
                 maxLength={100}
               />
               <p className="text-xs text-neutral-600 mt-2">{text.length}/100 characters</p>
+            </div>
+
+            {/* Text Alignment */}
+            <div className="bg-neutral-900 rounded-2xl p-6 border border-neutral-800">
+              <label className="block text-sm font-medium text-neutral-400 mb-3">
+                Text Alignment
+              </label>
+              <div className="flex gap-2">
+                {([
+                  { value: 'left' as TextAlign, icon: AlignLeft, label: 'Left' },
+                  { value: 'center' as TextAlign, icon: AlignCenter, label: 'Center' },
+                  { value: 'right' as TextAlign, icon: AlignRight, label: 'Right' },
+                ]).map((opt) => (
+                  <button
+                    key={opt.value}
+                    onClick={() => setTextAlign(opt.value)}
+                    className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-xl border transition-all ${
+                      textAlign === opt.value
+                        ? 'border-lime-400 bg-neutral-800 text-lime-400'
+                        : 'border-neutral-700 bg-neutral-800/50 text-neutral-400 hover:bg-neutral-800'
+                    }`}
+                  >
+                    <opt.icon className="w-4 h-4" />
+                    <span className="text-sm">{opt.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Text Effects */}
+            <div className="bg-neutral-900 rounded-2xl p-6 border border-neutral-800">
+              <label className="block text-sm font-medium text-neutral-400 mb-3">
+                Text Effects
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {EFFECTS.map((fx) => (
+                  <button
+                    key={fx.value}
+                    onClick={() => setEffect(fx.value)}
+                    className={`py-3 px-2 rounded-xl border text-sm transition-all ${
+                      effect === fx.value
+                        ? 'border-lime-400 bg-neutral-800 text-lime-400'
+                        : 'border-neutral-700 bg-neutral-800/50 text-neutral-400 hover:bg-neutral-800'
+                    }`}
+                  >
+                    {fx.name}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Color Presets */}
